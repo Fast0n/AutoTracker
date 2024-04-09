@@ -1,430 +1,350 @@
-import json
 import logging
 import os
+import csv
 from datetime import date, datetime
-
-from dateutil import relativedelta
+from telegram import Bot, ReplyKeyboardRemove, Update, ReplyKeyboardMarkup
+from telegram.ext import (
+    CallbackContext,
+    CommandHandler,
+    ConversationHandler,
+    Filters,
+    MessageHandler,
+    Updater,
+)
+import pandas as pd
+from config import start_msg, token, api_carburanti
+from graph_maker import make_bg, make_graph
 from pid.decorator import pidfile
-from PIL import Image, ImageDraw, ImageFont
-from telegram import (Bot, ReplyKeyboardRemove, Update)
-from telegram.ext import (CallbackContext, CommandHandler, ConversationHandler,
-                          Filters, MessageHandler, Updater)
-
-from config import start_msg, token
-import matplotlib.pyplot as plt
 
 bot = Bot(token)
 
-
-# Enable logging
 logging.basicConfig(
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    level=logging.INFO
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
 )
-
 logger = logging.getLogger(__name__)
 
-plt.set_loglevel('WARNING')
-# Conversation states
 SEND_RESULT = range(1)
+ALIMENTAZIONE, CONSUMI, REGIONE = range(3)
 
 
-def makeUser(id_user, date, km, readData):
-    # add user and timestamp
-    data = {'id_user': id_user,
-            'list_km': [{'date': date, 'km': int(km)}]}
-    readData.append(data)
-
-    # save file
-    with open(os.getcwd() + '/data.json', 'w') as file:
-        json.dump(readData, file, indent=3)
+def make_user(id_user):
+    file_path = f"data_info/{id_user}.csv"
+    with open(file_path, mode="w", newline="") as file_csv:
+        writer = csv.DictWriter(file_csv, fieldnames=["km", "date", "value"])
+        writer.writeheader()
 
 
-def get_text_dimensions(text_string, font):
-    text_width = font.getmask(text_string).getbbox()[2]
-    return int(text_width)
-
-
-def make_bg(id_user, text1, text2, text3, text4):
-    background = 'template.png'
-    font = ImageFont.truetype(str('font/font-regular.ttf'), 68)
-    font1 = ImageFont.truetype(str('font/font-bold.ttf'), 68)
-    font2 = ImageFont.truetype(str('font/font-bold.ttf'), 50)
-    font3 = ImageFont.truetype(str('font/font-bold.ttf'), 100)
-
-    backgroundsave = f'{id_user}.png'
-    #
-    background_image = Image.open(background, "r")
-    draw = ImageDraw.Draw(background_image)
-
-    draw.text((340, 130), 'Riepilogo', (255, 255, 255), font=font3)
-    draw.text((65, 900), 'Totali', (16, 124, 206), font=font)
-    draw.text((625, 900), 'Mensili', (16, 124, 206), font=font)
-    draw.text((65, 1290), 'Media', (16, 124, 206), font=font)
-    draw.text((625, 1290), 'Tracciati', (16, 124, 206), font=font)
-
-    draw.text((75, 1050), text1, (255, 255, 255), font=font1)
-    draw.text((75+get_text_dimensions(text1, font1), 1050+18),
-              ' KM', (255, 255, 255), font=font2)
-    #
-    draw.text((635, 1050), text2, (255, 255, 255), font=font1)
-    draw.text((635+get_text_dimensions(text2, font1), 1050+18),
-              ' KM', (255, 255, 255), font=font2)
-    #
-    draw.text((75, 1440), text3, (255, 255, 255), font=font1)
-    draw.text((75+get_text_dimensions(text3, font1), 1440+18),
-              ' KM', (255, 255, 255), font=font2)
-    #
-    draw.text((635, 1440), text4, (255, 255, 255), font=font1)
-    draw.text((635+get_text_dimensions(text4, font1), 1440+18),
-              ' KM', (255, 255, 255), font=font2)
-
-    im2 = Image.open('graph.png')
-    background_image.paste(im2, (200, 250), im2.convert('RGBA'))
-    background_image.save(f"{os.getcwd()}/data_info/{backgroundsave}")
-
-
-def make_graph(array, array2):
-    plt.rcParams['axes.facecolor'] = '#262626'
-    plt.rcParams['axes.axisbelow'] = True
-    plt.style.use('dark_background')
-    fig, ax = plt.subplots(nrows=1, ncols=1)  # create figure & 1 axis
-
-    array3 = []
-
-    for i in range(len(array)):
-        array3.append(
-            f'{array[i].split("-")[1]}/{array[i].split("-")[0].replace("20","")} ')
-
-    ax.bar(array3, array2, color='#107cce', edgecolor='#195786')
-    ax.set_ylim(array2[0]-1000, array2[-1]+1000)
-    plt.grid(True, axis='y')
-    ax.spines.right.set_visible(False)
-    ax.spines.top.set_visible(False)
-    ax.spines.bottom.set_visible(False)
-    ax.spines.left.set_visible(False)
-
-    # save the figure to file+
-    fig.savefig('graph.png', transparent=True,  dpi=120)
-    plt.close(fig)
-
-
-def getKM(id_user, readData):
-    message = ''
+def get_km(id_user):
+    message = ""
     array = []
     array2 = []
-    for i in range(len(readData)):
-        if readData[i]['id_user'] == id_user:
+    file_path = f"data_info/{id_user}.csv"
 
-            arraylen = len(readData[i]['list_km'])
-            for k in range(arraylen):
-                array.append(str(readData[i]['list_km'][k]['date']))
-                array2.append(readData[i]['list_km'][k]['km'])
+    with open(file_path, newline="", encoding="utf-8") as csvfile:
+        csvreader = csv.DictReader(csvfile)
+        data = list(csvreader)
 
-            make_graph(array, array2)
+    for row in data:
+        if "Contachilometri" in row["value"]:
+            array.append(row["date"])
+            array2.append(int(row["km"]))
 
-            text1 = str(format(readData[i]['list_km']
-                        [-1]['km'], ',d')).replace(',', '.')
+    make_graph(array, array2)
 
-            message += f"KM totali: `{text1}`\n"
+    text1 = f"{array2[-1]:,}".replace(",", ".")
+    message += f"KM totali: `{text1}`\n"
 
-            lastdatakm = readData[i]['list_km'][-1]['km']
-            firstdatakm = readData[i]['list_km'][0]['km']
+    try:
+        text2 = f"{array2[-1] - array2[-2]:,}".replace(",", ".")
+        message += f"KM rispetto allo scorso mese: `{text2}`\n"
+    except IndexError:
+        text2 = "0"
+        pass
 
-            try:
-                text2 = str(format(int(lastdatakm - round(
-                    readData[i]['list_km'][-2]['km'])), ',d')).replace(',', '.')
-                message += f"KM rispetto allo scorso mese: `{str(format(int(lastdatakm - round(readData[i]['list_km'][-2]['km'])),',d')).replace(',','.')}`\n"
-            except:
-                text2 = "0"
-                pass
-            text3 = str(format(int((lastdatakm - readData[i]
-                        ['list_km'][0]['km']) / arraylen), ',d')).replace(',', '.')
-            text4 = str(format(int(
-                (lastdatakm - firstdatakm)), ',d')).replace(',', '.')
-            message += f"KM in media al mese: `{str(format(int((lastdatakm - firstdatakm) / arraylen), ',d')).replace(',','.')}`\n"
-            message += f"KM percorsi dal monitoraggio: `{str(format(int((lastdatakm - firstdatakm)), ',d')).replace(',','.')}`\n"
+    array_len = len(array)
+    text3 = f"{int((array2[-1] - array2[0]) / array_len):,}".replace(",", ".")
+    text4 = f"{array2[-1] - array2[0]:,}".replace(",", ".")
 
-            make_bg(id_user, text1, text2, text3, text4)
+    message += f"KM in media al mese: `{text3}`\n"
+    message += f"KM percorsi dal monitoraggio: `{text4}`\n"
 
-    return message
+    make_bg(id_user, text1, text2, text3, text4)
+
+    return message, format(array2[-1])
 
 
-def addKilometers(id_user, date, km, readData):
-    # add Kilometers
+def add_kilometers(id_user, date, km, choice):
+    choice = choice.title()
+    file_path = f"data_info/{id_user}.csv"
+    new_row = [km, date, choice]
 
-    list_km = []
-    for i in range(len(readData)):
-        id_user_json = readData[i]['id_user']
-        if id_user_json == id_user:
-            list_km = (readData[i]['list_km'])
+    with open(file_path, "r", newline="") as file_csv:
+        reader = csv.reader(file_csv)
+        rows = list(reader)
+        if len(rows) > 0:
+            ultima_data = rows[-1][1]
+            data_attuale = datetime.now().strftime("%Y-%m-%d")
+            if ultima_data == data_attuale:
+                rows[-1][0] = km
+            else:
+                rows.append(new_row)
+        else:
+            rows.append(new_row)
 
-    now = datetime.now()
-    start = datetime.strptime(list_km[-1]['date'], "%Y-%m-%d")
-    end = datetime.strptime(now.strftime("%Y-%m-%d"), "%Y-%m-%d")
-
-    res = (end.year - start.year) * 12 + (end.month - start.month)
-    if res != 0:
-
-        for i in range(len(readData)):
-            id_user_json = readData[i]['id_user']
-            if id_user_json == id_user:
-                list_km = readData[i]['list_km']
-                data = {'date': date, 'km': int(km)}
-                list_km.append(data)
-
-                # save file
-                with open(os.getcwd() + '/data.json', 'w') as file:
-                    json.dump(readData, file, indent=3)
-    else:
-
-        for i in range(len(readData)):
-            id_user_json = readData[i]['id_user']
-            if id_user_json == id_user:
-                for j in range(len(readData[i]['list_km'])):
-
-                    new_date = str(readData[i]['list_km']
-                                   [j]['date']).split('-')
-                    new_date = f"{new_date[0]}-{new_date[1]}"
-
-                    if now.strftime("%Y-%m") == new_date:
-
-                        list_km_delete = readData[i]['list_km']
-                        list_km_delete.pop(j)
-
-                        # save file
-                        with open(os.getcwd() + '/data.json', 'w') as file:
-                            json.dump(readData, file,  indent=3)
-
-        for i in range(len(readData)):
-            id_user_json = readData[i]['id_user']
-            if id_user_json == id_user:
-                list_km = readData[i]['list_km']
-                data = {'date': date, 'km': int(km)}
-                list_km.append(data)
-
-                # save file
-                with open(os.getcwd() + '/data.json', 'w') as file:
-                    json.dump(readData, file,  indent=3)
-
-
-def checkDiff(date, new_error, readData):
-
-    id_user = []
-    for i in range(len(readData)):
-        for j in range(len(readData[i]['list_km'])):
-            if date == readData[i]['list_km'][j]['date']:
-                error_json = int(readData[i]['list_km'][j]['km'])
-                if error_json != new_error:
-                    id_user.append(readData[i]['id_user'])
-                    readData[i]['list_km'][j]['km'] = new_error
-
-                    # save file
-                    with open(os.getcwd() + '/data.json', 'w') as file:
-                        json.dump(readData, file,  indent=3)
-
-    return id_user
+    with open(file_path, "w", newline="") as file_csv:
+        writer = csv.writer(file_csv)
+        writer.writerows(rows)
 
 
 def start(update: Update, context: CallbackContext) -> None:
-    update.message.reply_text(start_msg, parse_mode='Markdown')
+    update.message.reply_text(start_msg, parse_mode="Markdown")
 
+
+CHOICE, SEND_RESULT = range(2)
 
 def start_search(update: Update, context: CallbackContext) -> int:
-    context.user_data['last_search'] = {}
-
+    context.user_data["last_search"] = {}
+    reply_keyboard = [["Contachilometri", "Tagliando", "Ad-Blue"]]
     update.message.reply_text(
-        '*Inserisci KM della tua auto*',
-        parse_mode='Markdown'
+        "Cosa vuoi aggiungere?",
+        reply_markup=ReplyKeyboardMarkup(reply_keyboard, one_time_keyboard=True)
     )
+    return CHOICE
+
+def choice(update: Update, context: CallbackContext) -> int:
+    choice = update.message.text.lower()
+    context.user_data["last_search"]["choice"] = choice
+    update.message.reply_text("*Inserisci KM della tua auto*", parse_mode="Markdown")
     return SEND_RESULT
 
 
-def send_result(update: Update, context: CallbackContext) -> int:
-    response = update['message']['text'].replace('.', '')
-    context.user_data['last_search']['username'] = response
 
-    reply_markup = ''
+
+def send_result(update: Update, context: CallbackContext) -> int:
+    choice = context.user_data["last_search"]["choice"]
+    response = update.message.text.replace(".", "")
+    context.user_data["last_search"]["username"] = response
+
+    reply_markup = ""
     if "/" in response:
         update.message.reply_text(
-            '*Qualcosa è andato storto 😕*',
+            "*Qualcosa è andato storto 😕*",
             reply_markup=ReplyKeyboardRemove(),
-            parse_mode='Markdown'
+            parse_mode="Markdown",
         )
         return ConversationHandler.END
 
-    context.user_data['last_message'] = bot.send_message(chat_id=update['message']['chat']['id'], text="*Aggiungo...*",
-                                                         reply_markup=ReplyKeyboardRemove(),
-                                                         parse_mode='Markdown'
-                                                         )
+    context.user_data["last_message"] = bot.send_message(
+        chat_id=update.message.chat_id,
+        text="*Aggiungo...*",
+        reply_markup=ReplyKeyboardRemove(),
+        parse_mode="Markdown",
+    )
 
-    with open(os.getcwd() + "/data.json", "r") as f:
-        readData = json.load(f)
+    if response.isdigit():
+        try:
+            result_message, result_km = get_km(update.message.chat_id)
+        except:
+            make_user(update.message.chat_id)
+            result_km = response
+            pass
 
-    for k in range(len(readData)):
-
-        resultKM = getKM(update['message']
-                         ['chat']['id'], readData)
-
-        if resultKM == '':
-            makeUser(update['message']['chat']
-                     ['id'], str(date.today()), response, readData)
-
-            print(str(date.today()))
-            last_message = context.user_data['last_message']
+        if int(result_km) > int(response):
+            last_message = context.user_data["last_message"]
             bot.delete_message(
-                chat_id=update.effective_chat.id, message_id=last_message.message_id)
-
-            result = getKM(update['message']
-                           ['chat']['id'], readData)
-            context.user_data['last_message'] = result
-            bot.send_photo(
-                chat_id=update['message']['chat']['id'],
-                photo=open(
-                    f"{os.getcwd()}/data_info/{update['message']['chat']['id']}.png", 'rb'),
-
-                caption=result,
-                reply_markup=reply_markup,
-                parse_mode='Markdown'
+                chat_id=update.effective_chat.id, message_id=last_message.message_id
+            )
+            context.user_data["last_message"] = bot.send_message(
+                chat_id=update.message.chat_id,
+                text="*KM minori rispetto ai precedenti, riprova...*",
+                parse_mode="Markdown",
             )
 
-            return ConversationHandler.END
-
         else:
-            if readData[k]['id_user'] == update['message']['chat']['id']:
-                if len(readData[k]['list_km']) != 0:
+            print(choice)
+            add_kilometers(update.message.chat_id, str(date.today()), response, choice)
+            last_message = context.user_data["last_message"]
+            bot.delete_message(
+                chat_id=update.effective_chat.id, message_id=last_message.message_id
+            )
+            result_message, result_km = get_km(update.message.chat_id)
+            context.user_data["last_message"] = result_message
+            bot.send_photo(
+                chat_id=update.message.chat_id,
+                photo=open(
+                    f"{os.getcwd()}/data_info/{update.message.chat_id}.png", "rb"
+                ),
+                caption=result_message,
+                reply_markup=reply_markup,
+                parse_mode="Markdown",
+            )
+            return ConversationHandler.END
+    else:
+        last_message = context.user_data["last_message"]
+        bot.delete_message(
+            chat_id=update.effective_chat.id, message_id=last_message.message_id
+        )
+        context.user_data["last_message"] = bot.send_message(
+            chat_id=update.message.chat_id,
+            text="*Inserisci un numero non una stringa, riprova...*",
+            parse_mode="Markdown",
+        )
 
-                    try:
-                        if readData[k]['list_km'][-1]['km'] < int(response):
 
-                            addKilometers(update['message']['chat']
-                                          ['id'], str(date.today()), response, readData)
+def garage_search(update, context):
+    update.message.reply_text(
+        "Benvenuto nel tuo garage, aiutami a capire come sistemare i tuoi dati, ti farò una serie di domande per profilare meglio le statistiche.\n\nIniziamo dal tipo di alimentazione del tuo veicolo. (es. Gasolio, Benzina, GPL, Metano)"
+    )
+    return ALIMENTAZIONE
 
-                            print(str(date.today()))
-                            last_message = context.user_data['last_message']
-                            bot.delete_message(
-                                chat_id=update.effective_chat.id, message_id=last_message.message_id)
 
-                            result = getKM(update['message']
-                                           ['chat']['id'], readData)
-                            context.user_data['last_message'] = result
-                            bot.send_photo(
-                                chat_id=update['message']['chat']['id'],
-                                photo=open(
-                                    f"{os.getcwd()}/data_info/{update['message']['chat']['id']}.png", 'rb'),
-                                caption=result,
-                                reply_markup=reply_markup,
-                                parse_mode='Markdown'
-                            )
-                            return ConversationHandler.END
+def alimentazione(update, context):
+    tipo_alimentazione = update.message.text.lower()
+    if tipo_alimentazione in ["gasolio", "gpl", "benzina", "metano"]:
+        context.user_data["alimentazione"] = tipo_alimentazione.capitalize()
+        update.message.reply_text(
+            f"Ottimo! Ora dimmi i consumi espressi in km/l. (es. 11)"
+        )
+        return CONSUMI
+    else:
+        update.message.reply_text(
+            "Per favore, inserisci un tipo di alimentazione valido (gasolio, gpl, benzina, metano)."
+        )
+        return ALIMENTAZIONE
 
-                        else:
-                            last_message = context.user_data['last_message']
-                            bot.delete_message(
-                                chat_id=update.effective_chat.id, message_id=last_message.message_id)
-                            context.user_data['last_message'] = bot.send_message(chat_id=update['message']['chat']['id'], text='*KM minori rispetto ai precedenti, riprova...*',
-                                                                                 parse_mode='Markdown'
-                                                                                 )
-                    except:
-                        last_message = context.user_data['last_message']
-                        bot.delete_message(
-                            chat_id=update.effective_chat.id, message_id=last_message.message_id)
-                        context.user_data['last_message'] = bot.send_message(chat_id=update['message']['chat']['id'], text='*Inserisci un numero non una stringa, riprova...*',
-                                                                             parse_mode='Markdown'
-                                                                             )
+
+def consumi(update, context):
+    tipo_consumi = update.message.text
+    if tipo_consumi.replace(".", "").isdigit():
+        context.user_data["consumi"] = update.message.text
+        update.message.reply_text(
+            f"Ci siamo quasi, ora ti chiedo a qual'è la tua regione. (es. Lombardia)"
+        )
+        return REGIONE
+    else:
+        update.message.reply_text("Per favore, inserisci solo un numero")
+        return CONSUMI
+
+
+def regione(update, context):
+    tipo_regione = update.message.text.lower()
+
+    df = pd.read_csv(api_carburanti, skiprows=2, header=None, sep=";")
+    regions = set(df[0].str.split(";").str[0].values)
+    regioni_dict = {region.lower(): region for region in regions}
+
+    if tipo_regione in regioni_dict:
+        context.user_data["regione"] = update.message.text.title()
+        risultati = (
+            f"Grazie mille!\nQuesti sono i tuoi dati;\n",
+            f"Alimentazione: {context.user_data['alimentazione']}",
+            f"Consumi: {context.user_data['consumi']}",
+            f"Regione: {regioni_dict.get(tipo_regione)}",
+        )
+        update.message.reply_text("\n".join(risultati))
+
+        data = [
+            ("alimentazione", context.user_data["alimentazione"]),
+            ("consumi", context.user_data["consumi"]),
+            ("regione", regioni_dict.get(tipo_regione)),
+        ]
+
+        id_user = update.message.chat_id
+
+        with open(f"data_info/garage_{id_user}.csv", mode="w", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerows(data)
+
+        return ConversationHandler.END
+    else:
+        update.message.reply_text("Per favore, inserisci una regione valida")
+        return REGIONE
 
 
 def send_credits(update: Update, context: CallbackContext) -> None:
     update.message.reply_text(
-        '*Bot developed by*:\n'
-        '• [Fast0n](https://github.com/fast0n)\n',
+        "*Bot developed by*:\n" "• [Fast0n](https://github.com/fast0n)\n",
         reply_markup=ReplyKeyboardRemove(),
-        parse_mode='Markdown'
+        parse_mode="Markdown",
     )
     return None
 
 
 def info_car(update: Update, context: CallbackContext) -> int:
-
-    with open(os.getcwd() + "/data.json", "r") as f:
-        readData = json.load(f)
-
-    result = getKM(update['message']
-                   ['chat']['id'], readData)
-
     try:
-        if result == '':
-            bot.send_message(
-                chat_id=update['message']['chat']['id'],
+        result_message, result_km = get_km(update.message.chat_id)
 
+        if result_message == "":
+            bot.send_message(
+                chat_id=update.message.chat_id,
                 text="Nessun risultato trovato...\nProva con /aggiungi",
-                parse_mode='Markdown'
+                parse_mode="Markdown",
             )
         else:
             bot.send_photo(
-                chat_id=update['message']['chat']['id'],
+                chat_id=update.message.chat_id,
                 photo=open(
-                    f"{os.getcwd()}/data_info/{update['message']['chat']['id']}.png", 'rb'),
-
-                caption=result,
-                parse_mode='Markdown'
+                    f"{os.getcwd()}/data_info/{update.message.chat_id}.png", "rb"
+                ),
+                caption=result_message,
+                parse_mode="Markdown",
             )
     except:
         bot.send_message(
-            chat_id=update['message']['chat']['id'],
-
+            chat_id=update.message.chat_id,
             text="Nessun risultato trovato...\nProva con /aggiungi",
-            parse_mode='Markdown'
+            parse_mode="Markdown",
         )
     return ConversationHandler.END
 
 
 def conversation_fallback(update: Update, context: CallbackContext) -> int:
     update.message.reply_text(
-        '*Qualcosa è andato storto 😕*',
+        "*Qualcosa è andato storto 😕*",
         reply_markup=ReplyKeyboardRemove(),
-        parse_mode='Markdown'
+        parse_mode="Markdown",
     )
     return ConversationHandler.END
 
 
-@ pidfile('/tmp/kmautotracker.pid')
+@pidfile("/tmp/kmautotracker.pid")
 def main():
     print("--- Starting kmautotracker ---")
 
-    if not os.path.exists(os.getcwd() + '/data.json'):
-        f = open(os.getcwd() + '/data.json', 'w+')
-        f.write('[]')
-        f.close()
-
-    # Setup bot
     updater = Updater(token, use_context=True)
     dispatcher = updater.dispatcher
 
-    # Add command handlers
-    start_handler = CommandHandler('start', start)
-    credits_handler = CommandHandler('crediti', send_credits)
-    list_saved_players_handler = CommandHandler('info', info_car)
+    start_handler = CommandHandler("start", start)
+    credits_handler = CommandHandler("crediti", send_credits)
+    info_handler = CommandHandler("info", info_car)
 
     search_handler = ConversationHandler(
-        entry_points=[CommandHandler('aggiungi', start_search)],
+        entry_points=[CommandHandler("aggiungi", start_search)],
         states={
-            SEND_RESULT: [
-                MessageHandler(Filters.text, send_result),
-            ]
+            CHOICE: [MessageHandler(Filters.text & ~Filters.command, choice)],
+            SEND_RESULT: [MessageHandler(Filters.text & ~Filters.command, send_result)],
         },
         fallbacks=[MessageHandler(Filters.update, conversation_fallback)],
     )
+    garage_search_handler = ConversationHandler(
+        entry_points=[CommandHandler("garage", garage_search)],
+        states={
+            ALIMENTAZIONE: [MessageHandler(Filters.text & ~Filters.command, alimentazione)],
+            CONSUMI: [MessageHandler(Filters.text & ~Filters.command, consumi)],
+            REGIONE: [MessageHandler(Filters.text & ~Filters.command, regione)],
+        },
+        fallbacks=[],
+    )
 
-    dispatcher.add_handler(list_saved_players_handler)
+    dispatcher.add_handler(garage_search_handler)
+    dispatcher.add_handler(info_handler)
     dispatcher.add_handler(start_handler)
     dispatcher.add_handler(search_handler)
     dispatcher.add_handler(credits_handler)
 
-    # Start the Bot
     updater.start_polling()
     updater.idle()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

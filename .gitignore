@@ -2,8 +2,8 @@ __pycache__/
 env/
 .vscode/*
 .env
+test.html
+db
 config.py
-data.json
-data_info/*
-poetry.lock
-graph.png
+*.json
+data_info
