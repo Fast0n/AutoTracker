@@ -7,3 +7,6 @@ db
 config.py
 *.json
 data_info
+.venv/
+*.pid
+img/graph.png
