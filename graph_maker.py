@@ -11,7 +11,7 @@ plt.set_loglevel("WARNING")
 
 def prezzo_medio(regione, tipologia):
     try:
-        response = requests.get(api_carburanti)
+        response = requests.get(api_carburanti, timeout=30)
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
         print(f"Errore nella richiesta: {e}")
@@ -31,18 +31,34 @@ def get_text_dimensions(text_string, font):
     text_width = font.getmask(text_string).getbbox()[2]
     return int(text_width)
 
-def make_bg(id_user, text1, text2, text3, text4):
-    with open(f'data_info/garage_{id_user}.csv', newline='') as csvfile:
-        csv_reader = csv.reader(csvfile, delimiter=',')
-        data = {}
-        for row in csv_reader:
-            key = row[0]
-            value = row[1]
-            data[key] = value
+def leggi_garage(id_user):
+    """Legge i dati del garage (/garage). Restituisce {} se l'utente non li ha ancora inseriti."""
+    data = {}
+    garage_path = f'data_info/garage_{id_user}.csv'
+    if not os.path.isfile(garage_path):
+        return data
+    with open(garage_path, newline='') as csvfile:
+        for row in csv.reader(csvfile, delimiter=','):
+            if len(row) >= 2:
+                data[row[0]] = row[1]
+    return data
 
-    alimentazione = data.get('alimentazione', None)
-    consumi = float(data.get('consumi', None))
-    regione = data.get('regione', None)
+
+def spesa_mensile(id_user, km_mensili):
+    """Stima la spesa mensile; '-' se mancano i dati del garage o il prezzo."""
+    data = leggi_garage(id_user)
+    try:
+        consumi = float(data['consumi'])
+        prezzo = float(str(prezzo_medio(data['regione'], data['alimentazione'])).replace(',', '.'))
+        km = int(km_mensili.replace(".", ""))
+    except (KeyError, ValueError):
+        return "-"
+    if consumi <= 0 or prezzo <= 0:
+        return "-"
+    return str(int(km / consumi * prezzo))
+
+
+def make_bg(id_user, text1, text2, text3, text4):
     
     background = "img/template.png"
     font = ImageFont.truetype(str("font/font-regular.ttf"), 68)
@@ -82,15 +98,19 @@ def make_bg(id_user, text1, text2, text3, text4):
     draw.text((75, 1830), text4, (255, 255, 255), font=font1)
     draw.text((75 + get_text_dimensions(text4, font1), 1830 + 18), " KM", (255, 255, 255), font=font2)
 
-    text6 = str(int((int(text2.replace(".", "")) / consumi) * float(prezzo_medio(regione, alimentazione))))
+    text6 = spesa_mensile(id_user, text2)
     draw.text((635, 1830), text6, (255, 255, 255), font=font1)
     draw.text((635 + get_text_dimensions(text6, font1), 1830 + 18), " €", (255, 255, 255), font=font2)
 
-    im2 = Image.open("img/graph.png")
+    im2 = Image.open(graph_path(id_user))
     background_image.paste(im2, (200, 250), im2.convert("RGBA"))
     background_image.save(f"{os.getcwd()}/data_info/{backgroundsave}")
 
-def make_graph(array, array2):
+def graph_path(id_user):
+    return f"{os.getcwd()}/data_info/graph_{id_user}.png"
+
+
+def make_graph(array, array2, id_user):
     plt.rcParams["axes.facecolor"] = "#262626"
     plt.rcParams["axes.axisbelow"] = True
     plt.style.use("dark_background")
@@ -99,7 +119,8 @@ def make_graph(array, array2):
     array3 = []
 
     for i in range(len(array)):
-        array3.append(f'{array[i].split("-")[1]}/{array[i].split("-")[0].replace("20","")} ')
+        anno, mese = array[i].split("-")[0], array[i].split("-")[1]
+        array3.append(f'{mese}/{anno[-2:]} ')
 
     ax.bar(array3[-5:], array2[-5:], color="#107cce", edgecolor="#195786")
     ax.set_ylim(array2[0] - 1000, array2[-1] + 1000)
@@ -109,5 +130,7 @@ def make_graph(array, array2):
     ax.spines.bottom.set_visible(False)
     ax.spines.left.set_visible(False)
 
-    fig.savefig("img/graph.png", transparent=True, dpi=120)
+    fig.savefig(graph_path(id_user), transparent=True, dpi=120)
+    # Senza close le figure restano in memoria per tutta la vita del bot
     plt.close(fig)
+    plt.close(fig)

@@ -1,7 +1,7 @@
 import logging
 import os
 import csv
-from datetime import date, datetime
+from datetime import date
 from telegram import Bot, ReplyKeyboardRemove, Update, ReplyKeyboardMarkup
 from telegram.ext import (
     CallbackContext,
@@ -23,7 +23,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-SEND_RESULT = range(1)
 ALIMENTAZIONE, CONSUMI, REGIONE = range(3)
 
 
@@ -49,7 +48,10 @@ def get_km(id_user):
             array.append(row["date"])
             array2.append(int(row["km"]))
 
-    make_graph(array, array2)
+    if not array2:
+        return "", "0"
+
+    make_graph(array, array2, id_user)
 
     text1 = f"{array2[-1]:,}".replace(",", ".")
     message += f"KM totali: `{text1}`\n"
@@ -81,15 +83,12 @@ def add_kilometers(id_user, date, km, choice):
     with open(file_path, "r", newline="") as file_csv:
         reader = csv.reader(file_csv)
         rows = list(reader)
-        if len(rows) > 0:
-            ultima_data = rows[-1][1]
-            data_attuale = datetime.now().strftime("%Y-%m-%d")
-            if ultima_data == data_attuale:
-                rows[-1][0] = km
-            else:
-                rows.append(new_row)
-        else:
-            rows.append(new_row)
+
+    # Stesso giorno e stesso tipo di voce: aggiorna invece di duplicare
+    if len(rows) > 1 and rows[-1][1] == date and rows[-1][2] == choice:
+        rows[-1][0] = km
+    else:
+        rows.append(new_row)
 
     with open(file_path, "w", newline="") as file_csv:
         writer = csv.writer(file_csv)
@@ -142,12 +141,15 @@ def send_result(update: Update, context: CallbackContext) -> int:
     )
 
     if response.isdigit():
+        if not os.path.isfile(f"data_info/{update.message.chat_id}.csv"):
+            # Solo per utenti nuovi: prima il file veniva ricreato (e svuotato)
+            # a ogni errore di lettura
+            make_user(update.message.chat_id)
         try:
             result_message, result_km = get_km(update.message.chat_id)
-        except:
-            make_user(update.message.chat_id)
-            result_km = response
-            pass
+        except Exception as e:
+            logger.warning("Lettura dati utente fallita: %s", e)
+            result_km = "0"
 
         if int(result_km) > int(response):
             last_message = context.user_data["last_message"]
@@ -161,7 +163,6 @@ def send_result(update: Update, context: CallbackContext) -> int:
             )
 
         else:
-            print(choice)
             add_kilometers(update.message.chat_id, str(date.today()), response, choice)
             last_message = context.user_data["last_message"]
             bot.delete_message(
@@ -289,7 +290,8 @@ def info_car(update: Update, context: CallbackContext) -> int:
                 caption=result_message,
                 parse_mode="Markdown",
             )
-    except:
+    except Exception as e:
+        logger.info("Nessun dato per %s: %s", update.message.chat_id, e)
         bot.send_message(
             chat_id=update.message.chat_id,
             text="Nessun risultato trovato...\nProva con /aggiungi",
@@ -310,6 +312,7 @@ def conversation_fallback(update: Update, context: CallbackContext) -> int:
 @pidfile("/tmp/kmautotracker.pid")
 def main():
     print("--- Starting kmautotracker ---")
+    os.makedirs("data_info", exist_ok=True)
 
     updater = Updater(token, use_context=True)
     dispatcher = updater.dispatcher
